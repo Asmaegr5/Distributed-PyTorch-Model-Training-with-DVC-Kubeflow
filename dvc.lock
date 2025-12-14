@@ -1,0 +1,65 @@
+schema: '2.0'
+stages:
+  preprocess:
+    cmd: python src/preprocess.py
+    deps:
+    - path: src/preprocess.py
+      hash: md5
+      md5: 034ff2bb2bb426856426409ac7ee2ccc
+      size: 3384
+    params:
+      params.yaml:
+        preprocess:
+          root_dir: data
+          processed_dir: data/processed
+    outs:
+    - path: data/processed/preprocessing_done.txt
+      hash: md5
+      md5: 6b2ded51d81a4403d8a4bd25fa1e57ee
+      size: 4
+  train:
+    cmd: python src/train_ddp.py
+    deps:
+    - path: data/processed/preprocessing_done.txt
+      hash: md5
+      md5: 6b2ded51d81a4403d8a4bd25fa1e57ee
+      size: 4
+    - path: src/model.py
+      hash: md5
+      md5: b5d72c3d0afa2799b120b79883858967
+      size: 803
+    - path: src/train_ddp.py
+      hash: md5
+      md5: 8c972dfd3794dbbbf0aae3c7303d219f
+      size: 3587
+    params:
+      params.yaml:
+        train:
+          batch_size: 64
+          epochs: 5
+          lr: 0.01
+          momentum: 0.5
+          seed: 42
+          save_path: model.pth
+          backend: gloo
+    outs:
+    - path: model.pth
+      hash: md5
+      md5: 0398dad33bf9b7cf4c56c9176a68b1e3
+      size: 4802280
+  evaluate:
+    cmd: python src/evaluate.py
+    deps:
+    - path: model.pth
+      hash: md5
+      md5: 0398dad33bf9b7cf4c56c9176a68b1e3
+      size: 4802280
+    - path: src/evaluate.py
+      hash: md5
+      md5: 0b64e338d8feca5bad9ccc0613cc1d3f
+      size: 1942
+    outs:
+    - path: eval_metrics.txt
+      hash: md5
+      md5: 1b42cad08e3b5404f6c0048d9b196f05
+      size: 43
