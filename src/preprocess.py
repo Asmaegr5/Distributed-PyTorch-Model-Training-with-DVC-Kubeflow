@@ -27,21 +27,66 @@ def preprocess(config_path):
     }
 
     # Helper to parse MNIST binaries
+    # Helper to parse MNIST binaries with GZIP support and robust path checking
+    import gzip
+    
+    def open_maybe_gz(filepath):
+        # Try exact match
+        if os.path.exists(filepath):
+            return open(filepath, 'rb')
+        
+        # Try appending .gz (common if user downloaded raw files manually)
+        gz_path = filepath + '.gz'
+        if os.path.exists(gz_path):
+            print(f"Found compressed file: {gz_path}")
+            return gzip.open(gz_path, 'rb')
+            
+        raise FileNotFoundError(f"Could not find {filepath} or {gz_path}")
+
     def parse_images(filepath):
-        print(f"Parsing {filepath}")
-        with open(filepath, 'rb') as f:
+        abs_path = os.path.abspath(filepath)
+        print(f"Parsing: {filepath}")
+        print(f"  (Absolute: {abs_path})")
+        
+        with open_maybe_gz(filepath) as f:
             # Magic (4), Count (4), Rows (4), Cols (4) = 16 bytes
             data = np.frombuffer(f.read(), np.uint8, offset=16)
         return torch.from_numpy(data.copy()).view(-1, 28, 28)
 
     def parse_labels(filepath):
-        print(f"Parsing {filepath}")
-        with open(filepath, 'rb') as f:
-            # Magic (4), Count (4) = 8 bytes
+        abs_path = os.path.abspath(filepath)
+        print(f"Parsing: {filepath}")
+        
+        with open_maybe_gz(filepath) as f:
+             # Magic (4), Count (4) = 8 bytes
             data = np.frombuffer(f.read(), np.uint8, offset=8)
         return torch.from_numpy(data.copy()).long()
 
-    # Process Training Data
+    # CI Fallback: If manual files don't exist, try standard download
+    # This covers GitHub Actions or other environments with internet access
+    if not os.path.exists(os.path.join(raw_dir, files['train_img'])):
+        print(f"Manual files not found in {raw_dir}. Attempting automatic download (CI Mode)...")
+        try:
+            from torchvision import datasets, transforms
+            # Define transform just to satisfy API, though we rely on internal processing
+            transform = transforms.Compose([transforms.ToTensor()])
+            datasets.MNIST(root_dir, train=True, download=True, transform=transform)
+            datasets.MNIST(root_dir, train=False, download=True, transform=transform)
+            
+            # Ensure the marker file is created
+            dvc_processed_dir = params['preprocess']['processed_dir']
+            os.makedirs(dvc_processed_dir, exist_ok=True)
+            with open(os.path.join(dvc_processed_dir, 'preprocessing_done.txt'), 'w') as f:
+                f.write('done')
+                
+            print("Automatic download and processing completed.")
+            return
+        except Exception as e:
+            print(f"Automatic download failed: {e}")
+            print("Please ensure manual files are present as per README.")
+            # Fall through to manual check which will error out properly
+    
+    # Process Manual Training Data (User's Local Mode with provided files)
     try:
         train_data = parse_images(os.path.join(raw_dir, files['train_img']))
         train_targets = parse_labels(os.path.join(raw_dir, files['train_lbl']))
@@ -60,17 +105,14 @@ def preprocess(config_path):
             torch.save((test_data, test_targets), f)
         print("Saved test.pt")
         
-        # Create marker file for DVC in the configured processed_dir (data/processed/...)
-        # Note: params.yaml says processed_dir is 'data/processed'. 
-        # But torchvision needs files in data/MNIST/processed.
-        # We'll save the DVC marker where params.yaml expects it.
+        # Create marker file for DVC
         dvc_processed_dir = params['preprocess']['processed_dir']
         os.makedirs(dvc_processed_dir, exist_ok=True)
         
         with open(os.path.join(dvc_processed_dir, 'preprocessing_done.txt'), 'w') as f:
             f.write('done')
             
-        print("Preprocessing and conversion completed successfully.")
+        print("Manual processing and conversion completed successfully.")
 
     except FileNotFoundError as e:
         print(f"Error: {e}")
